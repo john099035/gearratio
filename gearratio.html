@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>齒輪減速比模擬器 (手動拖曳版)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f7f6;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h1 { color: #333; }
+        .container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            background: #fff;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+            max-width: 1100px;
+            width: 100%;
+        }
+        .controls {
+            flex: 1;
+            min-width: 280px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .control-group label { font-weight: bold; color: #555; }
+        .control-group input {
+            padding: 8px; font-size: 16px;
+            border: 1px solid #ccc; border-radius: 5px;
+        }
+        .button-group {
+            display: flex; gap: 10px; margin-top: 5px; flex-wrap: wrap;
+        }
+        button {
+            flex: 1; min-width: 100px; padding: 10px;
+            font-size: 14px; font-weight: bold; border: none;
+            border-radius: 5px; cursor: pointer; transition: background 0.2s;
+            color: white;
+        }
+        #btn-toggle { background-color: #6c757d; }
+        #btn-toggle.paused { background-color: #ffc107; color: #333; }
+        #btn-reset { background-color: #17a2b8; }
+        #btn-idler { background-color: #28a745; }
+        button:hover { opacity: 0.85; }
+        
+        .info-panel {
+            background: #eef2f5; padding: 15px; border-radius: 8px; margin-top: 5px;
+        }
+        .info-panel p { margin: 8px 0; font-size: 15px; color: #333; }
+        
+        .highlight-red { color: #d93838; font-weight: bold; }
+        .highlight-blue { color: #2e7bbd; font-weight: bold; }
+        .highlight-green { color: #28a745; font-weight: bold; }
+        .direction-tag { font-size: 0.9em; color: #666; }
+        
+        .canvas-container {
+            flex: 2; display: flex; justify-content: center; align-items: center;
+            background: #222; 
+            border-radius: 8px; overflow: hidden; min-width: 500px;
+            position: relative;
+        }
+        /* 提示文字 */
+        .drag-hint {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            color: rgba(255, 255, 255, 0.7);
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 10px;
+            border-radius: 5px;
+            font-size: 14px;
+            pointer-events: none; /* 避免干擾滑鼠事件 */
+        }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+
+    <h1>齒輪系統與減速比模擬器</h1>
+    
+    <div class="container">
+        <div class="controls">
+            <div class="control-group">
+                <label for="teeth1" class="highlight-red">主動齒輪齒數 (紅)</label>
+                <input type="number" id="teeth1" value="12" min="5" max="100">
+            </div>
+            
+            <div class="control-group" id="idler-group" style="display: none;">
+                <label for="teeth3" class="highlight-green">惰輪齒數 (綠)</label>
+                <input type="number" id="teeth3" value="15" min="5" max="100">
+            </div>
+
+            <div class="control-group">
+                <label for="teeth2" class="highlight-blue">被動齒輪齒數 (藍)</label>
+                <input type="number" id="teeth2" value="24" min="5" max="100">
+            </div>
+            
+            <div class="control-group">
+                <label for="rps1">主動輪轉速設定 (RPS)</label>
+                <input type="number" id="rps1" value="0.5" step="0.1" min="-50" max="50">
+            </div>
+
+            <div class="button-group">
+                <button id="btn-toggle" class="paused" style="background-color: #ffc107; color: #333;">開始轉動</button>
+                <button id="btn-reset">重設對正</button>
+                <button id="btn-idler">加入惰輪</button>
+            </div>
+
+            <div class="info-panel">
+                <p><strong>最終減速比: </strong> <span id="ratio-display">2.00</span></p>
+                <p><strong>主動輪狀態: </strong> <span id="speed1-display" class="highlight-red">0.00</span> RPS <span id="dir1-display" class="direction-tag"></span></p>
+                <p id="idler-info" style="display: none;"><strong>惰輪狀態: </strong> <span id="speed3-display" class="highlight-green">0.00</span> RPS <span id="dir3-display" class="direction-tag"></span></p>
+                <p><strong>被動輪狀態: </strong> <span id="speed2-display" class="highlight-blue">0.00</span> RPS <span id="dir2-display" class="direction-tag"></span></p>
+            </div>
+        </div>
+
+        <div class="canvas-container">
+            <div class="drag-hint">💡 提示：您可以直接用滑鼠拖曳紅色主動齒輪</div>
+            <canvas id="gearCanvas" width="800" height="450"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gearCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // UI 元素
+        const inputs = {
+            t1: document.getElementById('teeth1'),
+            t2: document.getElementById('teeth2'),
+            t3: document.getElementById('teeth3'),
+            rps: document.getElementById('rps1')
+        };
+        const displays = {
+            ratio: document.getElementById('ratio-display'),
+            s1: document.getElementById('speed1-display'),
+            s2: document.getElementById('speed2-display'),
+            s3: document.getElementById('speed3-display'),
+            d1: document.getElementById('dir1-display'),
+            d2: document.getElementById('dir2-display'),
+            d3: document.getElementById('dir3-display')
+        };
+        
+        const btnToggle = document.getElementById('btn-toggle');
+        const btnReset = document.getElementById('btn-reset');
+        const btnIdler = document.getElementById('btn-idler');
+        const idlerGroup = document.getElementById('idler-group');
+        const idlerInfo = document.getElementById('idler-info');
+
+        // 系統狀態變數
+        let angle1 = 0;
+        let isRunning = false;
+        let hasIdler = false;
+        let lastTime = performance.now();
+        
+        // 滑鼠/觸控拖曳變數
+        let isDragging = false;
+        let lastMouseAngle = 0;
+        let driverGearData = { x: 0, y: 0, radius: 0 }; // 紀錄紅色齒輪在畫布上的位置與大小
+
+        // ----------------- 控制面板事件 -----------------
+        btnIdler.addEventListener('click', () => {
+            hasIdler = !hasIdler;
+            if (hasIdler) {
+                btnIdler.textContent = '移除惰輪';
+                btnIdler.style.backgroundColor = '#dc3545'; 
+                idlerGroup.style.display = 'flex';
+                idlerInfo.style.display = 'block';
+            } else {
+                btnIdler.textContent = '加入惰輪';
+                btnIdler.style.backgroundColor = '#28a745'; 
+                idlerGroup.style.display = 'none';
+                idlerInfo.style.display = 'none';
+            }
+            angle1 = 0; 
+        });
+
+        function pauseRotation() {
+            isRunning = false;
+            btnToggle.textContent = '開始轉動';
+            btnToggle.classList.add('paused');
+            btnToggle.style.backgroundColor = '#ffc107';
+            btnToggle.style.color = '#333';
+        }
+
+        btnToggle.addEventListener('click', () => {
+            isRunning = !isRunning;
+            if (isRunning) {
+                btnToggle.textContent = '暫停轉動';
+                btnToggle.classList.remove('paused');
+                btnToggle.style.backgroundColor = '#6c757d';
+                btnToggle.style.color = 'white';
+                lastTime = performance.now();
+            } else {
+                pauseRotation();
+            }
+        });
+
+        btnReset.addEventListener('click', () => {
+            angle1 = 0;
+            pauseRotation(); // 對正時暫停，方便觀察
+        });
+
+        // ----------------- 滑鼠與觸控拖曳邏輯 -----------------
+        function getPointerPos(evt) {
+            const rect = canvas.getBoundingClientRect();
+            // 處理滑鼠與觸控的座標差異
+            const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
+            const clientY = evt.touches ? evt.touches[0].clientY : evt.clientY;
+            return {
+                x: clientX - rect.left,
+                y: clientY - rect.top
+            };
+        }
+
+        function handlePointerDown(e) {
+            const pos = getPointerPos(e);
+            const dx = pos.x - driverGearData.x;
+            const dy = pos.y - driverGearData.y;
+            
+            // 檢查點擊位置是否在紅色齒輪範圍內 (半徑內)
+            if (dx * dx + dy * dy <= driverGearData.radius * driverGearData.radius) {
+                if(e.cancelable) e.preventDefault(); // 防止手機端滑動畫面
+                isDragging = true;
+                canvas.style.cursor = 'grabbing';
+                lastMouseAngle = Math.atan2(dy, dx);
+                pauseRotation(); // 使用者接手控制時，暫停自動轉動
+            }
+        }
+
+        function handlePointerMove(e) {
+            // 滑鼠懸浮效果：如果沒在拖曳，但移到紅色齒輪上，游標變為手掌
+            if (!isDragging && !e.touches) {
+                const pos = getPointerPos(e);
+                const dx = pos.x - driverGearData.x;
+                const dy = pos.y - driverGearData.y;
+                if (dx * dx + dy * dy <= driverGearData.radius * driverGearData.radius) {
+                    canvas.style.cursor = 'grab';
+                } else {
+                    canvas.style.cursor = 'default';
+                }
+                return;
+            }
+
+            if (isDragging) {
+                if(e.cancelable) e.preventDefault();
+                const pos = getPointerPos(e);
+                const currentMouseAngle = Math.atan2(pos.y - driverGearData.y, pos.x - driverGearData.x);
+                
+                // 計算角度差，並使用 Math.atan2(sin, cos) 來處理跨越 -PI/PI 邊界的突跳問題
+                let deltaAngle = currentMouseAngle - lastMouseAngle;
+                deltaAngle = Math.atan2(Math.sin(deltaAngle), Math.cos(deltaAngle));
+                
+                angle1 += deltaAngle;
+                lastMouseAngle = currentMouseAngle;
+            }
+        }
+
+        function handlePointerUp() {
+            if (isDragging) {
+                isDragging = false;
+                canvas.style.cursor = 'grab';
+            }
+        }
+
+        // 綁定事件監聽器 (同時支援滑鼠與觸控螢幕)
+        canvas.addEventListener('mousedown', handlePointerDown);
+        canvas.addEventListener('mousemove', handlePointerMove);
+        window.addEventListener('mouseup', handlePointerUp);
+
+        canvas.addEventListener('touchstart', handlePointerDown, { passive: false });
+        canvas.addEventListener('touchmove', handlePointerMove, { passive: false });
+        window.addEventListener('touchend', handlePointerUp);
+
+
+        // ----------------- 繪圖與動畫邏輯 -----------------
+        function drawGear(ctx, x, y, teeth, angle, color, markerAngles, modSize) {
+            const pitchRadius = (modSize * teeth) / 2;
+            const addendum = modSize * 1.0;
+            const dedendum = modSize * 1.25;
+            const outerRadius = pitchRadius + addendum;
+            const innerRadius = pitchRadius - dedendum;
+            const beta = Math.PI / teeth;
+
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            ctx.beginPath();
+
+            for (let i = 0; i < teeth; i++) {
+                const a = i * 2 * beta;
+                ctx.lineTo(Math.cos(a - beta * 0.45) * innerRadius, Math.sin(a - beta * 0.45) * innerRadius);
+                ctx.lineTo(Math.cos(a - beta * 0.25) * outerRadius, Math.sin(a - beta * 0.25) * outerRadius);
+                ctx.lineTo(Math.cos(a + beta * 0.25) * outerRadius, Math.sin(a + beta * 0.25) * outerRadius);
+                ctx.lineTo(Math.cos(a + beta * 0.45) * innerRadius, Math.sin(a + beta * 0.45) * innerRadius);
+            }
+            ctx.closePath();
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#111';
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(0, 0, modSize * 1.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#eee';
+            ctx.fill();
+            ctx.stroke();
+
+            markerAngles.forEach(markerAngle => {
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(Math.cos(markerAngle) * innerRadius, Math.sin(markerAngle) * innerRadius);
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.arc(Math.cos(markerAngle) * (innerRadius - 6), Math.sin(markerAngle) * (innerRadius - 6), 4, 0, Math.PI * 2);
+                ctx.fillStyle = '#fff';
+                ctx.fill();
+            });
+
+            ctx.restore();
+        }
+
+        function animate(currentTime) {
+            const dt = (currentTime - lastTime) / 1000;
+            lastTime = currentTime;
+
+            const z1 = parseInt(inputs.t1.value) || 10;
+            const z2 = parseInt(inputs.t2.value) || 10;
+            const z3 = parseInt(inputs.t3.value) || 10;
+            let rps1 = parseFloat(inputs.rps.value) || 0;
+
+            // 如果正在拖曳，顯示的轉速改為 "手動"
+            const ratio = z2 / z1;
+            displays.ratio.textContent = ratio.toFixed(2);
+            
+            if (isDragging || !isRunning) {
+                displays.s1.textContent = "- (手動)";
+                displays.s2.textContent = "- (手動)";
+                if(hasIdler) displays.s3.textContent = "- (手動)";
+                displays.d1.textContent = "";
+                displays.d2.textContent = "";
+                displays.d3.textContent = "";
+            } else {
+                const isForward = rps1 >= 0;
+                displays.s1.textContent = Math.abs(rps1).toFixed(2);
+                displays.d1.textContent = isForward ? "(順時針)" : "(逆時針)";
+
+                if (hasIdler) {
+                    displays.s3.textContent = Math.abs(rps1 * (z1 / z3)).toFixed(2);
+                    displays.d3.textContent = isForward ? "(逆時針)" : "(順時針)";
+                    displays.s2.textContent = Math.abs(rps1 / ratio).toFixed(2);
+                    displays.d2.textContent = isForward ? "(順時針)" : "(逆時針)";
+                } else {
+                    displays.s2.textContent = Math.abs(rps1 / ratio).toFixed(2);
+                    displays.d2.textContent = isForward ? "(逆時針)" : "(順時針)";
+                }
+            }
+
+            // 自動轉動邏輯
+            if (isRunning && dt < 0.1 && !isDragging) {
+                angle1 += (rps1 * Math.PI * 2) * dt;
+            }
+
+            const phi2NoIdler = (z2 % 2 === 0) ? Math.PI / z2 : 0;
+            const phi3 = (z3 % 2 === 0) ? Math.PI / z3 : 0;
+            const phi2WithIdler = (z3 % 2 !== z2 % 2) ? Math.PI / z2 : 0;
+
+            let angle2, angle3;
+            if (hasIdler) {
+                angle3 = -angle1 * (z1 / z3) + phi3;
+                angle2 = angle1 * (z1 / z2) + phi2WithIdler;
+            } else {
+                angle2 = -angle1 * (z1 / z2) + phi2NoIdler;
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const maxZ = Math.max(z1, z2, hasIdler ? z3 : 0);
+            const totalZDist = hasIdler ? (z1 + z2 + z3 * 2) : (z1 + z2);
+            
+            const maxWidthMod = (canvas.width * 0.8) * 2 / totalZDist;
+            const maxHeightMod = (canvas.height * 0.8) / maxZ;
+            let modSize = Math.min(maxWidthMod, maxHeightMod);
+            modSize = Math.max(3, Math.min(14, modSize)); 
+
+            const r1 = (modSize * z1) / 2;
+            const r2 = (modSize * z2) / 2;
+            const r3 = hasIdler ? (modSize * z3) / 2 : 0;
+
+            const totalWidth = hasIdler ? (r1 + r3*2 + r2) : (r1 + r2);
+            const startX = (canvas.width - totalWidth) / 2;
+            const centerY = canvas.height / 2;
+
+            const x1 = startX;
+            const x3 = x1 + r1 + r3;
+            const x2 = hasIdler ? (x3 + r3 + r2) : (x1 + r1 + r2);
+
+            // 更新紅色主動齒輪的位置與半徑資料，供滑鼠/觸控事件判定使用
+            driverGearData.x = x1;
+            driverGearData.y = centerY;
+            driverGearData.radius = r1 + modSize; // 加上齒頂高作為感應區
+
+            drawGear(ctx, x1, centerY, z1, angle1, '#d93838', [0], modSize);
+            
+            if (hasIdler) {
+                drawGear(ctx, x3, centerY, z3, angle3, '#28a745', [Math.PI - phi3, -phi3], modSize);
+            }
+
+            const finalPhi2 = hasIdler ? phi2WithIdler : phi2NoIdler;
+            drawGear(ctx, x2, centerY, z2, angle2, '#2e7bbd', [Math.PI - finalPhi2], modSize);
+
+            requestAnimationFrame(animate);
+        }
+
+        requestAnimationFrame(animate);
+    </script>
+</body>
+</html>
